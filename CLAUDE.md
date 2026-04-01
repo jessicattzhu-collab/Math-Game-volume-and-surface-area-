@@ -1,106 +1,254 @@
-# CLAUDE.md — AI Assistant Guide
+# CLAUDE.md — AI Assistant Guide for Luna's Shape Quest
 
 ## Project Overview
 
-**Math Game: Volume and Surface Area** is an educational web game designed to help students practice calculating the volume and surface area of 3D geometric shapes (e.g., cubes, rectangular prisms, cylinders, spheres, cones, pyramids).
+**Luna's Shape Quest** is a single-file browser game where a cat named Luna battles monsters by correctly solving 3D geometry questions (volume and surface area). It is a self-contained educational math game targeting middle-school students.
 
-This repository was initialized with an Apache 2.0 license but contains no application code yet. This document guides AI assistants in developing and maintaining the project consistently.
-
----
-
-## Repository State (as of 2026-04-01)
-
-- **Status:** Early-stage / greenfield — no source files exist yet
 - **License:** Apache 2.0
-- **Default branch:** `main`
-- **Active dev branch:** `claude/add-claude-documentation-kpIaI`
+- **Tech stack:** Vanilla HTML/CSS/JavaScript — one file (`index.html`), no build tools, no dependencies (only Google Fonts CDN)
+- **Entry point:** `index.html` — open directly in a browser or serve with `python3 -m http.server`
 
 ---
 
-## Intended Tech Stack
+## File Structure
 
-Since no technology choices have been committed yet, the recommended approach for this type of project is:
-
-- **Vanilla HTML/CSS/JavaScript** — no build tool required; maximizes portability and ease of contribution
-- Single-page application (no routing library needed)
-- No backend required — all game logic runs client-side
-- No external dependencies unless strictly necessary
-
-If the project grows to need a build step, prefer **Vite** with plain JS (no framework).
-
----
-
-## Suggested Project Structure
+The entire game lives in a **single HTML file** with three embedded sections:
 
 ```
-Math-Game-volume-and-surface-area-/
-├── index.html          # Entry point
-├── style.css           # Global styles
-├── main.js             # App bootstrap / game controller
-├── shapes/
-│   ├── cube.js         # Volume & surface area formulas for cube
-│   ├── cylinder.js
-│   ├── sphere.js
-│   ├── cone.js
-│   ├── pyramid.js
-│   └── rectangularPrism.js
-├── ui/
-│   ├── question.js     # Renders a question with a 3D shape diagram
-│   ├── feedback.js     # Shows correct/incorrect feedback
-│   └── scoreboard.js   # Tracks and displays score
-├── assets/
-│   └── images/         # Shape diagrams or icons (SVG preferred)
-├── LICENSE
-└── CLAUDE.md
+index.html
+├── <style>          — All CSS (variables, animations, component styles)
+├── <body>           — HTML screens (start, game, end) + canvas overlay
+└── <script>         — All JavaScript game logic
 ```
+
+There are no other source files. Do not split the file without being explicitly asked to.
 
 ---
 
-## Core Game Logic Conventions
+## Architecture: Screens
 
-### Shape Modules (`shapes/*.js`)
+Three mutually exclusive screens are toggled by adding/removing the `.active` CSS class:
 
-Each shape module must export two functions:
+| Screen ID      | Description                              |
+|----------------|------------------------------------------|
+| `#startScreen` | Mode selector and start button           |
+| `#gameScreen`  | HUD, shop, arena, question card, answers |
+| `#endScreen`   | Final results and restart button         |
+
+Transition helpers: `showStart()`, `startGame()`, `showEnd()`, `startNextRound()`.
+
+---
+
+## Campaign Structure
+
+The game runs as a **3-round campaign** that auto-advances on completion:
+
+| Round | `gameMode` value | Focus              |
+|-------|------------------|--------------------|
+| 1     | `'volume'`       | Volume only        |
+| 2     | `'surface'`      | Surface area only  |
+| 3     | `'both'`         | Mixed              |
+
+Each round has **50 questions** across **5 stages** (10 questions per stage, `Q_PER_STAGE = 10`).
+
+Stage progression is determined by `getStage()` which uses `Math.floor(qAnswered / Q_PER_STAGE) + 1`.
+
+---
+
+## Key Game State Variables
 
 ```js
-// shapes/cube.js
-export function volume({ side }) {
-  return side ** 3;
-}
-
-export function surfaceArea({ side }) {
-  return 6 * side ** 2;
-}
+coins          // current coin balance (persisted via localStorage)
+level          // Luna's level (currently cosmetic)
+streak         // consecutive correct answers (resets on wrong)
+catHp          // Luna's HP (starts at 3, max 3)
+monHp          // current monster's HP
+qAnswered      // total questions answered this round (0-50)
+correctCount   // correct answers this round
+campaignRound  // 1, 2, or 3
+currentStage   // 1-5, derived from qAnswered
+shapeMode      // 'simple' | 'complex'
+simpleStreak   // correct-in-a-row for expert unlock (resets on wrong)
+expertWrongCount // wrong answers in expert mode (3 → demote to simple)
+answered       // true after current question is answered (gate)
+reviving       // true while phoenix pet revive animation plays
 ```
-
-- Parameters are always a **single destructured object** (named dimensions)
-- Functions must be **pure** — no side effects, no DOM access
-- All values are assumed to be positive numbers; no validation needed inside shape modules
-
-### Question Generation
-
-- Randomly pick a shape and a question type (`volume` or `surfaceArea`)
-- Randomly generate dimension values (integers in a reasonable range, e.g., 1–20)
-- Round answers to 2 decimal places for display
-- Always show the formula alongside the answer in feedback
-
-### Scoring
-
-- +1 point per correct answer
-- No penalty for incorrect answers
-- Display current score and total questions attempted
 
 ---
 
-## Code Style
+## Question Generation (`genQ`)
 
-- **Plain ES6+ modules** (`import`/`export`) — no CommonJS
-- **2-space indentation**
-- **Single quotes** for strings
-- Descriptive variable names; no single-letter variables except loop counters
-- No `var` — use `const` by default, `let` only when reassignment is needed
-- Keep functions small and focused (single responsibility)
-- No comments for self-evident code; add a comment only when the logic is non-obvious
+`genQ()` returns a question object with: `{shape, type, dims, answer, qText, shapeHTML, unit, choices}`.
+
+### Shape Pools
+
+```js
+const SIMPLE_SHAPES  = ['cube','rect_prism','sphere','cylinder','cone'];
+const COMPLEX_SHAPES = ['cone_on_cube','cyl_on_rect','cube_hole','hemi_cyl'];
+```
+
+Complex shapes are used only when `shapeMode === 'complex'`.
+
+### Expert Mode Unlock/Demotion
+
+- **Unlock:** 5 consecutive correct answers → `shapeMode = 'complex'` (shown via `showModeUnlock()`)
+- **Stage 4+ forces expert mode** regardless of streak
+- **Demotion:** 3 wrong answers in expert mode → `shapeMode = 'simple'` (shown via `showDemotionBanner()`)
+
+### Number Pools (`EASY` object)
+
+All dimension values are drawn from the `EASY` object to keep mental math manageable:
+
+```js
+const EASY = {
+  cubeSides: [1,2,3,4,5],
+  rectL/W/H: [1-6],
+  sphereR: [1,2,3,4],
+  cylR: [1,2,3], cylH: [2,3,4,5,6,10],
+  coneR: [3,4], coneH: [4,3],   // always 3-4-5 Pythagorean triple → slant=5
+};
+```
+
+### Pi Convention
+
+`PI = 3.14` (a named constant, **not** `Math.PI`). This is intentional — matches the value students use in class. Do not change this to `Math.PI`.
+
+### Answer Choices (`genChoices`)
+
+Generates 3 wrong answers that look like plausible arithmetic mistakes (±10–40% variations, "forgot one part" values). Wrong answers are **not** simple multiples of the correct answer.
+
+### Anti-Repeat System
+
+`_recentQFingerprints` stores the last 8 question fingerprints (`shape~type~dim:val|...`). `genQ` retries up to 15 times to avoid repeating a recent question.
+
+---
+
+## Monsters (`MONSTER_STAGES`)
+
+15 monsters organized in 5 stages of 3 each:
+
+```js
+const MONSTER_STAGES = [
+  [ {name:'Cube Goblin', emoji:'👺', baseHp:50,  stage:1}, ... ],  // Stage 1
+  [ {name:'Cone Witch',  emoji:'🧙', baseHp:100, stage:2}, ... ],  // Stage 2
+  ...
+];
+```
+
+Monster HP = `m.baseHp + currentStage * 20`. The defeat bonus = `currentStage * 15 + stage * 10` (×1.5 for boss — last monster in each stage group).
+
+`spawnMonster()` selects the next monster in the current stage group and resets pet consumables (wolf shield, phoenix revive).
+
+---
+
+## Weapons
+
+6 weapons in the `WEAPONS` array, each with a unique canvas FX:
+
+| ID        | Icon | Cost | Damage | FX function       |
+|-----------|------|------|--------|-------------------|
+| `paw`     | 🐾   | 0    | 15     | `spawnPawFX`      |
+| `wand`    | 🪄   | 30   | 25     | `spawnWandFX`     |
+| `sword`   | ⚔️   | 70   | 38     | `spawnSwordFX`    |
+| `bow`     | 🏹   | 120  | 50     | `spawnBowFX`      |
+| `axe`     | 🪓   | 200  | 70     | `spawnAxeFX`      |
+| `trident` | 🔱   | 350  | 95     | `spawnTridentFX`  |
+
+Damage is multiplied by 2 when `streak >= streakThreshold` (3 normally, 2 with Unicorn pet).
+
+---
+
+## Pets
+
+6 pets with passive or triggered abilities:
+
+| ID        | Power          | Trigger                                   |
+|-----------|----------------|-------------------------------------------|
+| `bunny`   | `heal`         | +1 HP every 3 consecutive correct answers |
+| `phoenix` | `revive`       | Revives Luna once per battle on death (sacrifices itself) |
+| `dragon`  | `bonus_dmg`    | +20 damage every correct answer           |
+| `fairy`   | `coin_boost`   | +50% coins per correct answer             |
+| `wolf`    | `shield`       | Blocks 1 monster attack per enemy         |
+| `unicorn` | `double_streak`| Streak bonus activates at 2 (not 3)       |
+
+Phoenix state: `p.used`, `p.sacrificed`. Wolf state: `p.shieldsLeft`. These reset each `spawnMonster()` call (except `sacrificed` which is permanent until game restart).
+
+---
+
+## Wardrobe & Luna SVG
+
+Luna's appearance is built dynamically by `buildLunaSVG(preview)`. The outfit state is tracked in the `lunaOutfit` object:
+
+```js
+var lunaOutfit = {
+  skin, hair, dress, top, bottom, eyelash, glasses, accessory
+};
+```
+
+Each category maps to an item from the `WARDROBE` array. `applyOutfitToLuna()` rebuilds the SVG in the arena. `updateLunaPreview()` updates the small preview in the shop wardrobe tab.
+
+**Important:** `renderWardrobe()` builds the wardrobe grid entirely with DOM methods (no `innerHTML +=`) to preserve event listeners. Do not change this pattern.
+
+---
+
+## Canvas FX Engine
+
+A lightweight particle system runs on `#fxCanvas` (fixed, full-screen, `z-index:998`):
+
+- `particles[]` — array of particle objects with `update()` and `draw(ctx)` methods
+- `runLoop()` — `requestAnimationFrame` loop; auto-stops when `particles` is empty
+- `startLoop()` — kick-starts the loop if not already running
+- `flashArena(color, maxAlpha, duration)` — flashes `#screenFlash` overlay
+- `screenShake()` — brief CSS transform shake on `.arena`
+
+FX functions follow the pattern `spawnXxxFX(x, y)` and push objects into `particles[]`, then call `startLoop()`.
+
+---
+
+## Coin Persistence
+
+```js
+saveCoins()   // localStorage.setItem('lunaCoins', coins)
+loadCoins()   // localStorage.getItem('lunaCoins'), falls back to _savedCoins
+resetSavedCoins()  // removes item, resets _savedCoins
+```
+
+Coins carry over between campaign runs. `startGame()` loads saved coins via `loadCoins()`.
+
+---
+
+## CSS Conventions
+
+All colors are CSS custom properties on `:root`:
+
+```css
+:root {
+  --sky, --panel, --border, --gold, --accent, --mint,
+  --lavender, --blue, --white, --soft
+}
+```
+
+Key class patterns:
+- `.screen` / `.screen.active` — screen visibility toggle
+- `.ans-btn.correct` / `.ans-btn.wrong` — answer state
+- `.cat-wrap.attacking` / `.cat-wrap.hurt` / `.cat-wrap.dying` — Luna animation states
+- `.monster-wrap.attacking` / `.monster-wrap.dying` — monster animation states
+- `.weapon-card.equipped` / `.pet-card.active-pet` — shop selection state
+
+3D shapes use CSS `transform-style: preserve-3d` and `@keyframes spinY`.
+
+---
+
+## Utility Functions
+
+```js
+$('id')         // document.getElementById shorthand
+rnd(a, b)       // random integer in [a, b] inclusive
+r2(n)           // round to 2 decimal places
+pick(arr)       // random element from array
+pickFresh(arr)  // alias for pick() (legacy name, same function)
+r(v)            // Math.round(v * 10) / 10 (1 decimal place, used in genChoices)
+```
 
 ---
 
@@ -108,70 +256,47 @@ export function surfaceArea({ side }) {
 
 ### Running Locally
 
-Since this is plain HTML/JS, open `index.html` directly in a browser, or use a simple dev server:
-
 ```bash
-npx serve .
-# or
+# Option 1: Python (no install needed)
 python3 -m http.server 8080
+
+# Option 2: Node serve
+npx serve .
+
+# Option 3: Just open index.html directly in a browser
 ```
-
-No build step is required.
-
-### Adding a New Shape
-
-1. Create `shapes/<shapeName>.js` with `volume()` and `surfaceArea()` exports
-2. Import it in the question generator
-3. Add its name, dimension labels, and formula strings to the shape registry
 
 ### Making Changes
 
-- Work on feature branches; never commit directly to `main`
-- Commit messages should be imperative mood: `Add cylinder shape module`, `Fix surface area formula for cone`
-- Keep commits focused — one logical change per commit
+All changes are in `index.html`. The structure is:
+1. `<style>` — CSS (edit existing selectors, add new ones at the bottom)
+2. `<body>` — HTML structure (screens, arena, shop UI)
+3. `<script>` — JS (organized in commented sections: `// --- CANVAS FX ENGINE ---`, `// --- GAME DATA ---`, etc.)
 
 ### Git Branch
 
-The active development branch for AI-assisted work is:
-```
-claude/add-claude-documentation-kpIaI
-```
+Active development branch: `claude/add-claude-documentation-kpIaI`
 
-Push all changes to this branch:
 ```bash
 git push -u origin claude/add-claude-documentation-kpIaI
 ```
 
 ---
 
-## Math Reference
+## What NOT to Change Without Explicit Instruction
 
-| Shape              | Volume Formula                        | Surface Area Formula                          |
-|--------------------|---------------------------------------|-----------------------------------------------|
-| Cube               | s³                                    | 6s²                                           |
-| Rectangular Prism  | l × w × h                            | 2(lw + lh + wh)                               |
-| Cylinder           | π r² h                               | 2π r² + 2π r h                                |
-| Sphere             | (4/3) π r³                           | 4π r²                                         |
-| Cone               | (1/3) π r² h                         | π r (r + √(r² + h²))                          |
-| Square Pyramid     | (1/3) × base² × h                    | base² + 2 × base × slant height              |
-
-Use `Math.PI` for π. Do not hardcode approximations like `3.14`.
+- **`PI = 3.14`** — intentional for student-friendly math; do not replace with `Math.PI`
+- **`renderWardrobe()` DOM construction pattern** — uses `createElement`/`appendChild` to preserve event listeners; do not convert to `innerHTML +=`
+- **`EASY` number pools** — chosen for mental-math friendliness; keep values small
+- **Single-file architecture** — do not split into separate JS/CSS files unless explicitly asked
+- **The 3-4-5 Pythagorean triple for cones** — `r ∈ {3,4}`, `h ∈ {3,4}`, `slant = 5` — this ensures the slant height is always a whole number
 
 ---
 
-## Accessibility & UX
+## Common Pitfalls
 
-- Use semantic HTML (`<main>`, `<section>`, `<button>`, `<label>`)
-- Ensure keyboard navigability
-- Color choices must meet WCAG AA contrast ratio
-- Feedback messages must be readable by screen readers (`aria-live` regions)
-
----
-
-## What NOT to Do
-
-- Do not add a framework (React, Vue, etc.) without explicit instruction
-- Do not add a bundler/transpiler unless the project outgrows plain modules
-- Do not store game state in a backend — keep everything client-side
-- Do not add analytics, ads, or third-party scripts
-- Do not commit `node_modules` or any build artifacts
+- `answered` gate: always check `if(answered) return;` in `checkAns` — do not bypass
+- `reviving` gate: `nextQ()` returns early if `reviving === true` — phoenix animation must complete first
+- Shop render: `renderShop()` and `renderPets()` must be called after any state change visible in the shop
+- Stage transitions: `checkStageTransition()` is called at the start of `nextQ()`, not at question-answer time
+- Monster HP reset: `spawnMonster()` also resets wolf shield and phoenix revive state — any new consumable pets must add reset logic there
